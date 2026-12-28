@@ -44,10 +44,8 @@
     background: #2c2c2e; border-radius: 50%; overflow: hidden;
     display: grid; place-items: center;
   }
-  .preview.live.square { border-radius: 14px; }
-  .preview.live { width: min(240px, 100%); background: #000; }
+  .preview.live { background: #000; }
   .preview.live.full { width: min(100%, calc(420px * var(--ar, .5625))); aspect-ratio: var(--ar, .5625); border-radius: 14px; }
-  .preview.live.wide { width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; }
   #pcPreview.live { cursor: pointer; }
   .preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; visibility: hidden; }
   .preview.live video { visibility: visible; }
@@ -89,10 +87,6 @@
     <div class="row">
       <span class="name">Mirror</span>
       <div class="seg" id="pcMirrorSeg"><button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div>
-    </div>
-    <div class="row">
-      <span class="name">Shape</span>
-      <div class="seg" id="shapeSeg"><button type="button" data-v="full">Full</button><button type="button" data-v="square">Square</button><button type="button" data-v="wide">Wide</button></div>
     </div>
   </section>
   <p class="status" id="pcStatus" role="status" aria-live="polite"></p>
@@ -162,7 +156,7 @@ function initPC() {
   let peer = null, code = '';
     let active = null;            // { conn, call, lastSeen, strikes, video }
   let remoteStream = null;
-  let mirror = true, shape = 'full';
+  let mirror = true;
   let feed = null;              // processed copy of the video for the floating window
 
   const video = $('pcVideo'), audio = $('remoteAudio'), floatVideo = $('floatVideo');
@@ -295,14 +289,10 @@ function initPC() {
   function render() {
     const live = !!(remoteStream && active && active.video);
     $('pcPreview').classList.toggle('live', live);
-    $('pcPreview').classList.toggle('square', shape === 'square');
-    $('pcPreview').classList.toggle('full', shape === 'full');
-    $('pcPreview').classList.toggle('wide', shape === 'wide');
     $('pcPreview').style.setProperty('--ar', ratio(video));
     $('connectBlock').hidden = !!remoteStream;   // back again when the phone leaves
     video.classList.toggle('mirrored', mirror);
     setSeg('pcMirrorSeg', mirror ? 'on' : 'off');
-    setSeg('shapeSeg', shape);
     showFeed(live);
   }
 
@@ -314,7 +304,7 @@ function initPC() {
 
   /* ── Floating window ──
      Plain video Picture-in-Picture has no title bar. It shows the video pixels only, so
-     mirror and square crop are applied to the frames themselves. Frame-driven processing
+     mirror is applied to the frames themselves. Frame-driven processing
      keeps running while this tab is in the background. */
   const canFloat = () => document.pictureInPictureEnabled &&
     'MediaStreamTrackProcessor' in window && 'MediaStreamTrackGenerator' in window;
@@ -330,14 +320,10 @@ function initPC() {
     const abort = new AbortController();
     const edit = new TransformStream({
       transform(frame, out) {
-        const w = frame.displayWidth, h = frame.displayHeight;
-        // centre crop to the chosen shape
-        const target = shape === 'square' ? 1 : shape === 'wide' ? 16 / 9 : w / h;
-        const cw = Math.min(w, Math.round(h * target));
-        const ch = Math.min(h, Math.round(w / target));
+        const cw = frame.displayWidth, ch = frame.displayHeight;
         if (canvas.width !== cw || canvas.height !== ch) { canvas.width = cw; canvas.height = ch; }
         ctx.setTransform(mirror ? -1 : 1, 0, 0, 1, mirror ? cw : 0, 0);
-        ctx.drawImage(frame, (cw - w) / 2, (ch - h) / 2, w, h);
+        ctx.drawImage(frame, 0, 0, cw, ch);
         const timestamp = frame.timestamp;
         frame.close();
         out.enqueue(new VideoFrame(canvas, { timestamp }));
@@ -401,7 +387,6 @@ function initPC() {
   video.addEventListener('resize', render);       // first frame, or the phone was rotated
 
   onSeg('pcMirrorSeg', v => setMirror(v === 'on'));
-  onSeg('shapeSeg', v => { shape = v; render(); });
   $('unmute').addEventListener('click', playAudio);
   window.addEventListener('pagehide', () => {
     if (active) send(active.conn, { type: 'bye' });
