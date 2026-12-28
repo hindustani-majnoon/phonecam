@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PhoneCam</title>
+<style>
+body{margin:0;padding:20px;background:#17212b;color:#eef2f5;font:17px system-ui;text-align:center}
+video{width:100%;max-width:640px;max-height:60vh;background:#000;border-radius:12px}
+button{font:inherit;margin:8px;padding:14px 22px;border:0;border-radius:8px;background:#ffc53d;color:#17212b}
+a{color:#ffc53d;word-break:break-all}
+[hidden]{display:none}
+</style>
+<p id="s">Connecting...</p>
+<p id="share" hidden>Open this link on your phone:<br><a id="link"></a><br><button id="copy">Copy link</button></p>
+<video id="v" autoplay playsinline muted></video>
+<div>
+  <button id="go" hidden>Start camera</button><button id="flip" hidden>Switch camera</button>
+  <button id="float" hidden>Float window</button><button id="mirror" hidden>Mirror</button>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id), vid=$("v"), say=t=>$("s").textContent=t;
+const target=new URLSearchParams(location.search).get("id");
+
+let id;
+if(!target){
+  try{id=localStorage.getItem("phonecam")}catch(e){}
+  if(!id){
+    id="phonecam-"+crypto.randomUUID();
+    try{localStorage.setItem("phonecam",id)}catch(e){}
+  }
+}
+const peer=target?new Peer():new Peer(id);
+peer.on("error",e=>say("Connection problem ("+e.type+"). Reload both pages."));
+peer.on("disconnected",()=>peer.reconnect());
+
+if(target){ // phone
+  let facing="user", stream, call;
+  peer.on("open",()=>say("Tap Start camera and allow access."));
+  $("go").hidden=$("flip").hidden=false;
+  async function start(){
+    try{
+      if(call)call.close();
+      if(stream)stream.getTracks().forEach(t=>t.stop());
+      stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:720}}});
+      vid.srcObject=stream;
+      call=peer.call(target,stream);
+      say("Sending to your PC. Keep this screen on.");
+      navigator.wakeLock&&navigator.wakeLock.request("screen").catch(()=>{});
+    }catch(e){say("Could not start: "+e.message)}
+  }
+  $("go").onclick=start;
+  $("flip").onclick=()=>{facing=facing=="user"?"environment":"user";start()};
+}else{ // PC
+  const url=location.origin+location.pathname+"?id="+id;
+  peer.on("open",()=>{say("Waiting for your phone...");$("share").hidden=false;$("link").textContent=$("link").href=url});
+  $("copy").onclick=()=>navigator.clipboard.writeText(url);
+  $("float").hidden=$("mirror").hidden=false;
+  peer.on("call",c=>{
+    c.answer();
+    c.on("stream",st=>{vid.srcObject=st;vid.play();say("Phone connected.")});
+  });
+  const home=vid.parentNode, spot=vid.nextSibling;
+  $("float").onclick=async()=>{
+    if(!window.documentPictureInPicture){say("Use an up-to-date Chrome or Edge on your PC.");return}
+    const w=await documentPictureInPicture.requestWindow({width:360,height:220});
+    w.document.body.style.cssText="margin:0;background:#000;overflow:hidden";
+    vid.style.cssText+=";width:100vw;height:100vh;max-width:none;max-height:none;border-radius:0;object-fit:cover";
+    w.document.body.append(vid);vid.play();
+    w.addEventListener("pagehide",()=>{
+      const t=vid.style.transform;vid.style.cssText="";vid.style.transform=t;
+      home.insertBefore(vid,spot);vid.play();
+    });
+  };
+  $("mirror").onclick=()=>vid.style.transform=vid.style.transform?"":"scaleX(-1)";
+}
+</script>
+</html>
