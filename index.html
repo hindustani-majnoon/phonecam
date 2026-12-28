@@ -28,10 +28,10 @@
   .name { font-size: 18px; font-weight: 500; }
   .group { display: flex; align-items: center; gap: 9px; }
 
-  button { font: inherit; color: inherit; border: 0; }
+  button, input { font: inherit; color: inherit; border: 0; }
   button { cursor: pointer; background: none; }
   button:disabled { cursor: default; opacity: .4; }
-  button:focus-visible, [tabindex]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  button:focus-visible, input:focus-visible, [tabindex]:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
   /* Button bars */
   .bar { display: inline-flex; height: 49px; border-radius: 14px; overflow: hidden; background: #363636; }
@@ -53,8 +53,7 @@
   .preview.live.square { border-radius: 14px; }
   .preview.live { width: min(240px, 100%); background: #000; }
   .preview.live.full { width: min(100%, calc(420px * var(--ar, .5625))); aspect-ratio: var(--ar, .5625); border-radius: 14px; }
-  #pcPreview { cursor: pointer; }
-  .float-bar { display: flex; justify-content: center; margin: -12px 0 28px; }
+  #pcPreview.live { cursor: pointer; }
   .preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; visibility: hidden; }
   .preview.live video { visibility: visible; }
   .preview.live > svg { display: none; }
@@ -62,11 +61,17 @@
   /* feeds the floating window; kept rendered but out of sight */
   #floatVideo { position: fixed; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
+  /* PC connect block */
+  .connect { display: flex; flex-direction: column; align-items: flex-end; text-align: right; }
+  .code { font-size: 24px; font-weight: 600; letter-spacing: 2px; margin-top: 8px; min-height: 36px; }
+
   /* Phone fields */
   .field {
     background: #3a3a3c; border-radius: 9px; height: 40px; font-size: 19px;
     padding: 0 10px; display: inline-flex; align-items: center;
   }
+  input.field { width: 104px; text-align: center; }
+  input.field::placeholder { color: #77777c; }
   .pill { background: #fff; color: #000; border-radius: 8px; height: 36px; padding: 0 14px; font-size: 13px; font-weight: 500; }
 
   .status { font-size: 13px; line-height: 1.5; color: #aeaeb2; text-align: center; margin-top: 16px; min-height: 20px; }
@@ -81,12 +86,11 @@
 <main id="pc" hidden>
   <h2 class="label">Settings</h2>
   <section class="card">
-    <div class="preview" id="pcPreview" tabindex="0" role="button" aria-label="Copy phone link or float camera"><video id="pcVideo" autoplay playsinline muted></video></div>
-    <div class="float-bar">
-      <div class="bar">
-        <button type="button" id="pcFloat" aria-label="Picture in picture" title="Picture in picture" disabled></button>
-      </div>
+    <div class="connect" id="connectBlock">
+      <div class="name">Connect</div>
+      <div class="code" id="code">··· ···</div>
     </div>
+    <div class="preview" id="pcPreview" tabindex="0" role="button" aria-label="Float camera window"><video id="pcVideo" autoplay playsinline muted></video></div>
     <div class="row">
       <span class="name">Mirror</span>
       <div class="seg" id="pcMirrorSeg"><button type="button" data-v="on">On</button><button type="button" data-v="off">Off</button></div>
@@ -106,10 +110,13 @@
 <main id="phone" hidden>
   <h2 class="label">Phone</h2>
   <section class="card">
-    <div class="row">
-      <span class="name">PC</span>
-      <button type="button" class="pill" id="connectBtn">Connect</button>
-    </div>
+    <form class="row" id="codeForm">
+      <label class="name" for="codeInput">Code</label>
+      <div class="group">
+        <input class="field" id="codeInput" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000">
+        <button type="submit" class="pill" id="connectBtn">Connect</button>
+      </div>
+    </form>
     <div class="preview full" id="phonePreview"><video id="phoneVideo" autoplay playsinline muted></video></div>
     <div class="row">
       <span class="name">Camera</span>
@@ -148,7 +155,6 @@ const ICONS = {
   camera: svg('<rect x="2" y="6" width="14" height="12" rx="3"/><path d="M16 10.5 22 7v10l-6-3.5"/>', 52),
   play:   svg('<path d="M7 4.5v15l12-7.500z" fill="currentColor"/>'),
   pause:  svg('<path d="M7 5h3v14H7zM14 5h3v14h-3z" fill="currentColor" stroke="none"/>'),
-  float:  svg('<path d="M9 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v3"/><rect x="12" y="12" width="10" height="8" rx="1.5" fill="currentColor" stroke="none"/><path d="M6 7l4.5 4.5M10.5 7.5v4h-4"/>'),
   next:   svg('<path d="M5 5v14l10.500-7z" fill="currentColor"/><path d="M18.500 5v14" stroke-width="3"/>')
 };
 
@@ -163,53 +169,40 @@ function setSeg(id, value) {
 function onSeg(id, fn) {
   $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (b) fn(b.dataset.v); });
 }
-const KEY_PATTERN = /^[a-f0-9]{24}$/;
-const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
-function loadKey(name) {
-  try { const k = localStorage.getItem(name); return KEY_PATTERN.test(k) ? k : ''; } catch (e) { return ''; }
-}
-function saveKey(name, key) {
-  try { localStorage.setItem(name, key); } catch (e) { /* private mode: lasts until the tab closes */ }
-}
+const formatCode = c => c.slice(0, 3) + ' ' + c.slice(3);
 const send = (conn, msg) => { if (conn && conn.open) conn.send(msg); };
 const ratio = v => (v.videoWidth && v.videoHeight ? v.videoWidth / v.videoHeight : 9 / 16);
 
 /* ═════════════ PC (receiver) ═════════════ */
 function initPC() {
   $('pc').hidden = false;
-  $('pcFloat').innerHTML = ICONS.float;
   $('pcPreview').insertAdjacentHTML('beforeend', ICONS.camera);
 
-  let peer = null;
-  const key = loadKey('phonecam-pc') || newKey();   // same link every visit
-  saveKey('phonecam-pc', key);
-  const link = location.origin + location.pathname + '?key=' + key;
-  let active = null;            // { conn, call, lastSeen, strikes, video }
+  let peer = null, code = '';
+    let active = null;            // { conn, call, lastSeen, strikes, video }
   let remoteStream = null;
   let mirror = true, shape = 'full';
   let feed = null;              // processed copy of the video for the floating window
 
   const video = $('pcVideo'), audio = $('remoteAudio'), floatVideo = $('floatVideo');
-  const idleText = 'Click the camera icon to copy your phone link.';
+  const idleText = 'Type this code on your phone to connect.';
 
-  async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(link);
-      setStatus('pcStatus', 'Link copied. Open it on your phone. Keep it private.', 'ok');
-    } catch (e) {
-      prompt('Copy this link and open it on your phone:', link);
-    }
+  function newCode() {
+    const n = new Uint32Array(1);
+    crypto.getRandomValues(n);
+    return String(100000 + (n[0] % 900000));
   }
 
   function startPeer() {
-    setStatus('pcStatus', 'Getting ready…');
-    const p = peer = new Peer(PREFIX + key);
+    code = newCode();
+    $('code').textContent = '··· ···';
+    setStatus('pcStatus', 'Getting a code…');
+    const p = peer = new Peer(PREFIX + code);
 
     p.on('open', () => {
-      if (p !== peer || active) return;
-      const local = location.protocol !== 'https:' || /^(localhost|127\.)/.test(location.hostname);
-      if (local) setStatus('pcStatus', 'This address will not work on a phone. Host the page over HTTPS.', 'error');
-      else setStatus('pcStatus', idleText);
+      if (p !== peer) return;
+      $('code').textContent = formatCode(code);
+      if (!active) setStatus('pcStatus', idleText);
     });
     p.on('connection', conn => { if (p === peer) accept(conn); });
     p.on('call', call => {
@@ -225,11 +218,11 @@ function initPC() {
         setStatus('pcStatus', 'This browser does not support WebRTC. Use Chrome or Edge.', 'error');
         return;
       }
-      // keep the same key, so the link saved on the phone keeps working
-      if (!active) setStatus('pcStatus', err.type === 'unavailable-id'
-        ? 'PhoneCam is open in another tab, or is still closing. Retrying…'
-        : 'Cannot reach the connection server. Check your internet. Retrying…', 'error');
-      if (err.type === 'unavailable-id' && !active) p.destroy();
+      if (err.type === 'unavailable-id') {          // code taken: make another
+        if (!active) { p.destroy(); startPeer(); }
+        return;
+      }
+      if (!active) setStatus('pcStatus', 'Cannot reach the connection server. Check your internet. Retrying…', 'error');
       setTimeout(() => { if (p === peer && p.destroyed) startPeer(); }, 3000);
     });
   }
@@ -258,7 +251,7 @@ function initPC() {
         if (session.call) {
           if (!msg.streaming) setStatus('pcStatus', 'Connected. The phone is paused.');
           else if (!msg.video) setStatus('pcStatus', 'Connected. Phone camera is off, microphone is on.', 'ok');
-          else setStatus('pcStatus', 'Connected.', 'ok');
+          else setStatus('pcStatus', 'Connected. Click the video to float it.', 'ok');
         }
       }
       if (msg.type === 'bye') drop('Phone disconnected. ' + idleText);
@@ -280,7 +273,7 @@ function initPC() {
         playAudio();
         startFeed(stream);
       }
-      setStatus('pcStatus', 'Connected.', 'ok');
+      setStatus('pcStatus', 'Connected. Click the video to float it.', 'ok');
       render();
     });
     call.on('error', () => { if (active === session) drop('Video call failed. Connect the phone again.', 'error'); });
@@ -324,7 +317,7 @@ function initPC() {
     $('pcPreview').classList.toggle('square', shape === 'square');
     $('pcPreview').classList.toggle('full', shape === 'full');
     $('pcPreview').style.setProperty('--ar', ratio(video));
-    $('pcFloat').disabled = !remoteStream;
+    $('connectBlock').hidden = !!remoteStream;   // back again when the phone leaves
     video.classList.toggle('mirrored', mirror);
     setSeg('pcMirrorSeg', mirror ? 'on' : 'off');
     setSeg('shapeSeg', shape);
@@ -415,10 +408,8 @@ function initPC() {
       : floatVideo.requestPictureInPicture();
     action.catch(err => setStatus('pcStatus', 'Could not open the floating window. Click the video again. (' + err.message + ')', 'error'));
   }
-  $('pcFloat').addEventListener('click', toggleFloat);
   $('pcPreview').addEventListener('click', () => {
     if (remoteStream) toggleFloat();
-    else copyLink();
   });
   $('pcPreview').addEventListener('keydown', e => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('pcPreview').click(); }
@@ -442,16 +433,14 @@ function initPC() {
 }
 
 /* ═════════════ Phone (sender) ═════════════ */
-function initPhone(fromLink) {
+function initPhone() {
   $('phone').hidden = false;
   $('startBtn').innerHTML = ICONS.play;
   $('stopBtn').innerHTML = ICONS.pause;
   $('switchBtn').innerHTML = ICONS.next;
   $('phonePreview').insertAdjacentHTML('beforeend', ICONS.camera);
 
-  const video = $('phoneVideo');
-  const key = fromLink || loadKey('phonecam-phone');   // remembered after the first visit
-  if (fromLink) saveKey('phonecam-phone', fromLink);
+  const video = $('phoneVideo'), input = $('codeInput');
   let stream = null;                 // local camera + mic while started
   let facing = 'user', camOn = true, mirror = true;
   let session = null;                // { peer, conn, call, senders, ... }
@@ -584,18 +573,18 @@ function initPhone(fromLink) {
   function lost(s) {
     if (session !== s) return;
     if (s.leaving) { endSession(); status('Disconnected.'); return; }
-    const wasLive = !!s.call;
+    const code = s.code, wasLive = !!s.call;
     endSession();
     if ((wasLive || retries > 0) && retries < 5) {
       retries++;
       status(`Connection lost. Reconnecting (${retries}/5)…`, 'error');
-      retryTimer = setTimeout(connect, 2000);
+      retryTimer = setTimeout(() => connect(code), 2000);
     } else {
-      status('Could not connect. Putting both devices on the same Wi-Fi helps.', 'error');
+      status('Could not connect. Check the code. Putting both devices on the same Wi-Fi helps.', 'error');
     }
   }
 
-  async function connect() {
+  async function connect(code) {
     clearTimeout(retryTimer);
     endSession();
     if (typeof Peer !== 'function') { status('PeerJS did not load. Check your internet, then reload.', 'error'); return; }
@@ -604,14 +593,14 @@ function initPhone(fromLink) {
     if (!stream) return;
 
     endSession();
-    const s = session = { peer: new Peer(), conn: null, call: null, senders: null, lastSeen: Date.now() };
+    const s = session = { code, peer: new Peer(), conn: null, call: null, senders: null, lastSeen: Date.now() };
     render();
     status('Connecting to your PC…');
     s.timeout = setTimeout(() => lost(s), 15000);
 
     s.peer.on('open', () => {
       if (session !== s) return;
-      const conn = s.conn = s.peer.connect(PREFIX + key, { reliable: true, serialization: 'json', metadata: { device } });
+      const conn = s.conn = s.peer.connect(PREFIX + code, { reliable: true, serialization: 'json', metadata: { device } });
       conn.on('data', msg => {
         if (session !== s || !msg) return;
         s.lastSeen = Date.now();
@@ -626,8 +615,8 @@ function initPhone(fromLink) {
     s.peer.on('error', err => {
       if (session !== s) return;
       if (err.type === 'peer-unavailable') {
-        fail(s, 'Waiting for your PC. Open PhoneCam there.');
-        retryTimer = setTimeout(connect, 4000);
+        if (retries > 0) lost(s);
+        else fail(s, 'No PC found with that code. Check the number on the PC screen.');
       } else if (err.type === 'browser-incompatible') {
         fail(s, 'This browser does not support WebRTC. Update it and try again.');
       } else {
@@ -641,7 +630,7 @@ function initPhone(fromLink) {
       if (session !== s || s.call) return;
       // the call needs both tracks up front, so restart if Stop was pressed meanwhile
       await startMedia();
-      const call = s.call = s.peer.call(PREFIX + key, stream);
+      const call = s.call = s.peer.call(PREFIX + s.code, stream);
       const senders = {};
       call.peerConnection.getTransceivers().forEach(t => {
         if (t.sender.track) senders[t.sender.track.kind] = t.sender;
@@ -671,7 +660,13 @@ function initPhone(fromLink) {
 
   /* ── UI events ── */
   video.addEventListener('resize', render);
-  $('connectBtn').addEventListener('click', () => {
+  input.addEventListener('input', () => {
+    const d = input.value.replace(/\D/g, '').slice(0, 6);
+    input.value = d.length > 3 ? formatCode(d) : d;
+  });
+  $('codeForm').addEventListener('submit', e => {
+    e.preventDefault();
+    input.blur();
     clearTimeout(retryTimer);
     if (session) {                                   // Disconnect / Cancel
       const s = session;
@@ -682,8 +677,9 @@ function initPhone(fromLink) {
       return;
     }
     retries = 0;
-    if (!key) { status('Open the link copied from your PC to pair this phone.', 'error'); return; }
-    connect();
+    const code = input.value.replace(/\D/g, '');
+    if (code.length !== 6) { status('Enter the 6-digit code shown on your PC.', 'error'); return; }
+    connect(code);
   });
   $('startBtn').addEventListener('click', () => run(async () => {
     await startMedia();
@@ -722,21 +718,18 @@ function initPhone(fromLink) {
   window.addEventListener('pagehide', () => { if (session) send(session.conn, { type: 'bye' }); });
 
   render();
-  if (!key) status('Open the link copied from your PC to pair this phone.');
-  else connect();                                    // pair straight away
+  status('Enter the code shown on your PC.');
   if (!window.isSecureContext) status('Camera access needs HTTPS. Open the GitHub Pages address.', 'error');
 }
 
 /* ═════════════ Role ═════════════
-   A key in the address means "phone". Otherwise phones and tablets send, computers receive.
-   ?role=pc or ?role=phone overrides the guess. */
+   Phones and tablets send, computers receive. ?role=pc or ?role=phone overrides the guess. */
 (function () {
   const params = new URLSearchParams(location.search);
-  const key = KEY_PATTERN.test(params.get('key') || '') ? params.get('key') : '';
   const mobile = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent) ||
     (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));   // iPadOS
-  const role = params.get('role') || (key || mobile ? 'phone' : 'pc');
-  if (role === 'phone') initPhone(key);
+  const role = params.get('role') || (mobile ? 'phone' : 'pc');
+  if (role === 'phone') initPhone();
   else initPC();
 })();
 </script>
